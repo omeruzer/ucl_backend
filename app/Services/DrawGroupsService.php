@@ -5,239 +5,192 @@ namespace App\Services;
 use App\Models\League;
 use App\Models\Group;
 use App\Models\Team;
+use App\Models\GroupTeam;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class DrawGroupsService
 {
     /**
-     * Draw 32 teams into 8 groups (4 teams each) with rules:
-     * - each group has 4 teams
-     * - each group has 1 team from each pot (1..4)
-     * - no same country in same group
+     * Reliable group draw with retry & heuristics.
+     * Rules:
+     * - 8 groups, each has 4 teams
+     * - Each group gets exactly 1 team from each pot (1..4)
+     * - No same country in same group
      */
-    public function draw(int $leagueId, int $maxAttempts = 200): array
+    public function draw(int $leagueId, int $maxAttempts = 500): array
     {
         return DB::transaction(function () use ($leagueId, $maxAttempts) {
-            /** @var League $league */
             $league = League::query()->findOrFail($leagueId);
 
-            // Ensure groups exist (8 groups)
+            // 1) Ensure 8 groups exist
             $groups = Group::query()
                 ->where('league_id', $league->id)
                 ->orderBy('id')
                 ->get();
 
             if ($groups->count() === 0) {
-                $groups = $this->createDefaultGroups($league->id); // Group 1..8
+                for ($i = 1; $i <= 8; $i++) {
+                    Group::query()->create([
+                        'league_id' => $league->id,
+                        'name' => "Group {$i}",
+                    ]);
+                }
+
+                $groups = Group::query()
+                    ->where('league_id', $league->id)
+                    ->orderBy('id')
+                    ->get();
             }
 
             if ($groups->count() !== 8) {
-                throw new RuntimeException("League must have exactly 8 groups. Found: {$groups->count()}");
+                throw new RuntimeException("League must have exactly 8 groups.");
             }
 
-            // Validate team count
-            $teams = Team::query()
-                ->where('league_id', $league->id)
-                ->select(['id', 'name', 'country_code', 'pot', 'power'])
-                ->get();
+            $groupIds = $groups->pluck('id')->all();
 
-            if ($teams->count() !== 32) {
-                throw new RuntimeException("League must have exactly 32 teams. Found: {$teams->count()}");
-            }
-
-            // Validate pot distribution
-            $pots = $teams->groupBy('pot')->map->count();
+            // 2) Validate pots
             foreach ([1,2,3,4] as $pot) {
-                if (($pots[$pot] ?? 0) !== 8) {
-                    $found = $pots[$pot] ?? 0;
-                    throw new RuntimeException("Pot {$pot} must have 8 teams. Found: {$found}");
+                $cnt = Team::query()->where('pot', $pot)->count();
+                if ($cnt !== 8) {
+                    throw new RuntimeException("Pot {$pot} must have exactly 8 teams. Found: {$cnt}");
                 }
             }
 
-            // Clear previous draw
-            DB::table('group_teams')
-                ->whereIn('group_id', $groups->pluck('id'))
-                ->delete();
-
-            // In-memory state for constraints
-            $groupTeamIds = [];     // groupId => [teamId...]
-            $groupCountries = [];   // groupId => ['ENG' => true, ...]
-            $groupPots = [];        // groupId => [1=>true,2=>true...]
-
-            foreach ($groups as $g) {
-                $groupTeamIds[$g->id] = [];
-                $groupCountries[$g->id] = [];
-                $groupPots[$g->id] = [];
-            }
-
-            // Try multiple attempts because constraints can dead-end
+            // 3) TRY multiple attempts until success
             for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-                // reset state each attempt
-                foreach ($groups as $g) {
-                    $groupTeamIds[$g->id] = [];
-                    $groupCountries[$g->id] = [];
-                    $groupPots[$g->id] = [];
+
+                // Clear previous draw (Eloquent)
+                GroupTeam::query()
+                    ->whereIn('group_id', $groupIds)
+                    ->delete();
+
+                // In-memory constraints for this attempt
+                $groupCountries = [];
+                $groupPots = [];
+                foreach ($groupIds as $gid) {
+                    $groupCountries[$gid] = []; // ['ENG'=>true]
+                    $groupPots[$gid] = [];      // [1=>true]
                 }
 
-                // We'll build pivot inserts in memory then insert in bulk
-                $pivotRows = [];
+                $success = true;
 
-                $ok = true;
-
-                // For each pot, assign 8 teams into 8 groups
                 foreach ([1,2,3,4] as $pot) {
-                    $potTeams = $teams->where('pot', $pot)->shuffle()->values();
+                    // pot teams - random order
+                    $potTeams = Team::query()
+                        ->where('pot', $pot)
+                        ->select(['id','name','country_code','pot','power'])
+                        ->inRandomOrder()
+                        ->get();
 
-                    // pot-level snapshot for rollback
-                    $snapshot = [
-                        'groupTeamIds' => $this->deepCopy($groupTeamIds),
-                        'groupCountries' => $this->deepCopy($groupCountries),
-                        'groupPots' => $this->deepCopy($groupPots),
-                        'pivotCount' => count($pivotRows),
-                    ];
+                    // Heuristic: Place "harder" teams first (countries that already appear a lot)
+                    $countryCount = $potTeams->groupBy('country_code')->map->count();
+                    $potTeams = $potTeams->sortByDesc(function ($t) use ($countryCount) {
+                        $cc = $t->country_code ?? '';
+                        return $countryCount[$cc] ?? 0;
+                    })->values();
 
+                    // Each pot must place exactly 1 team into each group
                     foreach ($potTeams as $team) {
-                        $eligibleGroups = $this->findEligibleGroups(
-                            $groups,
-                            $team,
-                            $groupTeamIds,
-                            $groupCountries,
-                            $groupPots,
-                            $pot
-                        );
+                        $eligible = [];
 
-                        if (count($eligibleGroups) === 0) {
-                            // rollback this pot and re-shuffle pot teams (break to retry attempt)
-                            $groupTeamIds = $snapshot['groupTeamIds'];
-                            $groupCountries = $snapshot['groupCountries'];
-                            $groupPots = $snapshot['groupPots'];
-                            $pivotRows = array_slice($pivotRows, 0, $snapshot['pivotCount']);
+                        foreach ($groups as $group) {
+                            $gid = $group->id;
 
-                            $ok = false;
-                            break 2; // break pot loop and attempt retry
+                            // same pot already in group?
+                            if (isset($groupPots[$gid][$pot])) continue;
+
+                            // same country already in group?
+                            if (!empty($team->country_code) && isset($groupCountries[$gid][$team->country_code])) continue;
+
+                            // eligible
+                            $eligible[] = $group;
                         }
 
-                        // pick one group randomly from eligible
-                        $pickedGroup = $eligibleGroups[array_rand($eligibleGroups)];
+                        if (count($eligible) === 0) {
+                            $success = false;
+                            break 2; // break out of pot loop -> retry whole attempt
+                        }
 
-                        // apply assignment
-                        $groupId = $pickedGroup->id;
+                        // Heuristic: choose the group that has the least flexibility for this pot (reduce future deadlocks)
+                        usort($eligible, function ($a, $b) use ($pot, $groupPots, $groupCountries, $groups) {
+                            return $this->groupFlexibilityScore($a->id, $pot, $groupPots, $groupCountries, $groups)
+                                <=> $this->groupFlexibilityScore($b->id, $pot, $groupPots, $groupCountries, $groups);
+                        });
 
-                        $groupTeamIds[$groupId][] = $team->id;
+                        // pick among best few randomly (to keep randomness)
+                        $pickPool = array_slice($eligible, 0, min(3, count($eligible)));
+                        $pickedGroup = $pickPool[array_rand($pickPool)];
+                        $gid = $pickedGroup->id;
+
+                        GroupTeam::query()->create([
+                            'group_id' => $gid,
+                            'team_id'  => $team->id,
+                        ]);
+
+                        $groupPots[$gid][$pot] = true;
                         if (!empty($team->country_code)) {
-                            $groupCountries[$groupId][$team->country_code] = true;
+                            $groupCountries[$gid][$team->country_code] = true;
                         }
-                        $groupPots[$groupId][$pot] = true;
-
-                        $pivotRows[] = [
-                            'group_id' => $groupId,
-                            'team_id' => $team->id,
-                            'created_at' => now(),
-                            'updated_at' => now(),
-                        ];
                     }
                 }
 
-                if ($ok) {
-                    // Persist
-                    DB::table('group_teams')->insert($pivotRows);
-
-                    // update league status (optional)
-                    $league->status = 'drawn';
-                    $league->save();
-
-                    return $this->formatResult($groups, $teams);
+                if ($success) {
+                    return $this->result($groupIds);
                 }
             }
 
-            throw new RuntimeException("Draw failed after {$maxAttempts} attempts. Try adjusting constraints or team countries.");
+            // If we reach here, constraints likely impossible with the given country distribution
+            throw new RuntimeException("Draw failed after {$maxAttempts} attempts. Country distribution may make it impossible.");
         });
     }
 
-    private function createDefaultGroups(int $leagueId)
-    {
-        $rows = [];
-        for ($i = 1; $i <= 8; $i++) {
-            $rows[] = [
-                'league_id' => $leagueId,
-                'name' => "Group {$i}",
-                'created_at' => now(),
-                'updated_at' => now(),
-            ];
-        }
-
-        DB::table('groups')->insert($rows);
-
-        return Group::query()
-            ->where('league_id', $leagueId)
-            ->orderBy('id')
-            ->get();
-    }
-
     /**
-     * @param \Illuminate\Support\Collection<int, Group> $groups
-     * @return Group[]
+     * Lower score => less flexibility => should be picked earlier.
+     * We estimate flexibility by counting how many distinct countries are already in group (more = less flexible),
+     * plus whether pot is already used.
      */
-    private function findEligibleGroups($groups, Team $team, array $groupTeamIds, array $groupCountries, array $groupPots, int $pot): array
+    private function groupFlexibilityScore(int $groupId, int $pot, array $groupPots, array $groupCountries, $groups): int
     {
-        $eligible = [];
+        $score = 0;
 
-        foreach ($groups as $group) {
-            $gid = $group->id;
+        // more countries in group => more restrictions => higher score (less flexible)
+        $score += count($groupCountries[$groupId] ?? []) * 10;
 
-            // 1) group size < 4
-            if (count($groupTeamIds[$gid]) >= 4) continue;
-
-            // 2) group has no same country
-            if (!empty($team->country_code) && isset($groupCountries[$gid][$team->country_code])) continue;
-
-            // 3) group has no team from this pot already
-            if (isset($groupPots[$gid][$pot])) continue;
-
-            $eligible[] = $group;
+        // pot already used shouldn't happen in eligible, but keep as safety
+        if (isset($groupPots[$groupId][$pot])) {
+            $score += 1000;
         }
 
-        // Small heuristic: pick the group(s) with least remaining flexibility first
-        // (optional) - for MVP, we keep it simple
-
-        return $eligible;
+        return $score;
     }
 
-    private function deepCopy(array $arr): array
+    private function result(array $groupIds): array
     {
-        // sufficient for nested arrays
-        return json_decode(json_encode($arr), true);
-    }
-
-    private function formatResult($groups, $teams): array
-    {
-        // return groups with teams assigned
-        $groupTeams = DB::table('group_teams')
-            ->whereIn('group_id', $groups->pluck('id'))
+        $rows = GroupTeam::query()
+            ->whereIn('group_id', $groupIds)
+            ->with(['team', 'group'])
             ->get()
             ->groupBy('group_id');
 
-        $teamsById = $teams->keyBy('id');
-
         $out = [];
-        foreach ($groups as $g) {
-            $rows = $groupTeams[$g->id] ?? collect();
-            $outTeams = [];
-            foreach ($rows as $row) {
-                $t = $teamsById[$row->team_id];
-                $outTeams[] = [
-                    'id' => $t->id,
-                    'name' => $t->name,
-                    'power' => $t->power,
-                    'country_code' => $t->country_code,
-                    'pot' => $t->pot,
+        foreach ($groupIds as $gid) {
+            $items = $rows[$gid] ?? collect();
+            $groupName = optional($items->first())->group->name ?? null;
+
+            $outTeams = $items->map(function (GroupTeam $gt) {
+                return [
+                    'id' => $gt->team->id,
+                    'name' => $gt->team->name,
+                    'power' => $gt->team->power,
+                    'country_code' => $gt->team->country_code,
+                    'pot' => $gt->team->pot,
                 ];
-            }
+            })->values()->all();
 
             $out[] = [
-                'group_id' => $g->id,
-                'group_name' => $g->name,
+                'group_id' => $gid,
+                'group_name' => $groupName,
                 'teams' => $outTeams,
             ];
         }

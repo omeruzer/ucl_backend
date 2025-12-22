@@ -22,6 +22,6 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 // routes/api.php
 
 Route::group(['prefix' => 'league'], function () {
-    Route::post('/draw-groups/{id}', [LeagueDrawController::class, 'drawGroups']);
+    Route::post('/draw-groups-and-fixture', [LeagueDrawController::class, 'drawGroupsAndFixture']);
 });
 
