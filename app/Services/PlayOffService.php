@@ -246,8 +246,23 @@ class PlayOffService
 
             [$hs, $as] = $this->simulateScore(max(1, (int)$home->power), max(1, (int)$away->power));
 
+            // Final berabere bitemez (skor max 6 kalsın)
             if ($hs === $as) {
-                random_int(0, 1) === 0 ? $hs++ : $as++;
+                $homeWins = random_int(0, 1) === 0;
+
+                if ($hs >= 6) {
+                    if ($homeWins) {
+                        $hs = 6;
+                        $as = 5;
+                    } else {
+                        $hs = 5;
+                        $as = 6;
+                    }
+                } else {
+                    // 0-0,1-1,... gibi geldiyse kazananı +1 öne geçir
+                    if ($homeWins) $hs++;
+                    else $as++;
+                }
             }
 
             Score::query()->create([
