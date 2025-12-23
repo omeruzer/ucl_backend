@@ -37,7 +37,7 @@ class ScoreService
                 ->where('stage', 'group')
                 ->where('week', $nextWeek)
                 ->whereDoesntHave('score')
-                ->get(['id','group_id','match_date','home_team_id','away_team_id']);
+                ->get(['id', 'group_id', 'match_date', 'home_team_id', 'away_team_id']);
 
             if ($fixtures->isEmpty()) {
                 return [
@@ -50,7 +50,7 @@ class ScoreService
             }
 
             $teamIds = $fixtures
-                ->flatMap(fn ($f) => [$f->home_team_id, $f->away_team_id])
+                ->flatMap(fn($f) => [$f->home_team_id, $f->away_team_id])
                 ->unique()
                 ->values()
                 ->all();
@@ -126,18 +126,21 @@ class ScoreService
         // home row
         $home = GroupTeamPoint::query()->firstOrCreate(
             ['group_id' => $groupId, 'team_id' => $homeTeamId],
-            ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'points' => 0]
+            ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'avarage' => 0, 'points' => 0]
         );
 
         // away row
         $away = GroupTeamPoint::query()->firstOrCreate(
             ['group_id' => $groupId, 'team_id' => $awayTeamId],
-            ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'points' => 0]
+            ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'avarage' => 0, 'points' => 0]
         );
 
         // played
         $home->played += 1;
         $away->played += 1;
+
+        $home->avarage += ($homeScore - $awayScore);
+        $away->avarage += ($awayScore - $homeScore);
 
         if ($homeScore > $awayScore) {
             $home->win += 1;

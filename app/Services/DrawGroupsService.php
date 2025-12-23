@@ -45,7 +45,7 @@ class DrawGroupsService
             $groupIds = $groups->pluck('id')->all();
 
             // 2) Validate pots
-            foreach ([1,2,3,4] as $pot) {
+            foreach ([1, 2, 3, 4] as $pot) {
                 $cnt = Team::query()->where('pot', $pot)->count();
                 if ($cnt !== 8) {
                     throw new RuntimeException("Pot {$pot} must have exactly 8 teams. Found: {$cnt}");
@@ -69,10 +69,10 @@ class DrawGroupsService
                 $assignments = [];
                 $success = true;
 
-                foreach ([1,2,3,4] as $pot) {
+                foreach ([1, 2, 3, 4] as $pot) {
                     $potTeams = Team::query()
                         ->where('pot', $pot)
-                        ->select(['id','country_code','pot'])
+                        ->select(['id', 'country_code', 'pot'])
                         ->inRandomOrder()
                         ->get();
 
@@ -161,6 +161,7 @@ class DrawGroupsService
                     'win'      => 0,
                     'draw'     => 0,
                     'loss'     => 0,
+                    'avarage'  => 0,
                     'points'   => 0,
                     'created_at' => $now,
                     'updated_at' => $now,

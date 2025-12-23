@@ -19,6 +19,7 @@ class GroupTeamPoint extends Model
         'win',
         'draw',
         'loss',
+        'avarage',
         'points',
     ];
 
