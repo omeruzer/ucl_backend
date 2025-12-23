@@ -616,36 +616,9 @@ Tüm hatalar `ErrorJsonResource` ile döner:
 }
 ```
 
-## 🔐 Güvenlik
-
-- Soft Deletes kullanılıyor
-- Transaction kullanımı
-- Input validation
-- SQL Injection koruması (Eloquent ORM)
-
-## 📊 Performans
-
-- Eager Loading kullanımı (N+1 problem çözümü)
-- Bulk Insert işlemleri
-- Index'li sorgular
-- Cache kullanımı
-
 ## 🐛 Bilinen Sınırlamalar
 
 - Playoff eşleşmeleri ülke kısıtlaması yok
 - Beraberlik durumunda random kazanan (deplasman golü yok)
 - Sabit 32 takım (değiştirilemez)
 - Tek lig desteği
-
-## 📞 Destek
-
-Sorun bildirmek için: [GitHub Issues](repository-url/issues)
-
-## 📄 Lisans
-
-MIT License
-
----
-
-**Versiyon:** 1.0.0  
-**Son Güncelleme:** Aralık 2024
