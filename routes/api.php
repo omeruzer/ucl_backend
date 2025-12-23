@@ -1,17 +1,30 @@
 <?php
 
-use App\Http\Controllers\LeagueDrawController;
+use App\Http\Controllers\FixtureController;
+use App\Http\Controllers\LeagueController;
 use App\Http\Controllers\LeaguePlayController;
 use App\Http\Controllers\PlayOffController;
+use App\Http\Controllers\TeamController;
 use Illuminate\Support\Facades\Route;
 
 Route::group(['prefix' => 'league'], function () {
-    Route::post('/draw-groups-and-fixture', [LeagueDrawController::class, 'drawGroupsAndFixture']);
-    Route::get('/get-groups/{league_id}', [LeagueDrawController::class, 'getGroups']);
+    Route::get('/detail', [LeagueController::class, 'detail']);
+    Route::post('/draw-groups-and-fixture', [LeagueController::class, 'drawGroupsAndFixture']);
+    Route::get('/get-groups/{league_id}', [LeagueController::class, 'getGroups']);
+});
+
+Route::group(['prefix' => 'team'], function () {
+    Route::get('/', [TeamController::class, 'all']);
+    Route::get('/pot', [TeamController::class, 'pot']);
+    Route::get('/fixture/{team_id}', [TeamController::class, 'teamFixture']);
 });
 
 Route::group(['prefix' => 'play'], function () {
     Route::post('/group-week-matches', [LeaguePlayController::class, 'playNextGroupWeek']);
+});
+
+Route::group(['prefix' => 'fixture'], function () {
+    Route::get('/group/{group_id}/week/{week}/league/{league_id}', [FixtureController::class, 'getGroupWeekFixtures']);
 });
 
 Route::prefix('/playoffs')->group(function () {

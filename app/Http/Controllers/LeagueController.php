@@ -13,8 +13,14 @@ use App\Services\DrawGroupsService;
 use App\Services\FixtureService;
 use Illuminate\Http\Request;
 
-class LeagueDrawController extends Controller
+class LeagueController extends Controller
 {
+    public function detail()
+    {
+        $data = League::first();
+
+        return new SuccessJsonResource($data);
+    }
     public function drawGroupsAndFixture(DrawGroupRequest $request)
     {
         $league = League::find($request->league_id);

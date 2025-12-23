@@ -22,4 +22,10 @@ class Team extends Model
     {
         return $this->hasMany(GroupTeamPoint::class);
     }
+
+    public function fixtures()
+    {
+        return $this->hasMany(Fixture::class, 'home_team_id')
+            ->orWhere('away_team_id', $this->id);
+    }
 }
