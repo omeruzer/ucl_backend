@@ -19,6 +19,8 @@ class Fixture extends Model
         'match_date',
         'home_team_id',
         'away_team_id',
+        'leg_id',
+        'leg',
     ];
 
     protected $casts = [
