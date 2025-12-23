@@ -11,6 +11,7 @@ Route::group(['prefix' => 'league'], function () {
     Route::get('/detail', [LeagueController::class, 'detail']);
     Route::post('/draw-groups-and-fixture', [LeagueController::class, 'drawGroupsAndFixture']);
     Route::get('/get-groups/{league_id}', [LeagueController::class, 'getGroups']);
+    Route::get('/reset', [LeagueController::class, 'resetLeague']);
 });
 
 Route::group(['prefix' => 'team'], function () {

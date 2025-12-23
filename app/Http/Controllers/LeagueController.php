@@ -12,6 +12,7 @@ use App\Models\Team;
 use App\Services\DrawGroupsService;
 use App\Services\FixtureService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 
 class LeagueController extends Controller
 {
@@ -111,5 +112,13 @@ class LeagueController extends Controller
             'league_id' => (int) $league->id,
             'groups' => $data,
         ]);
+    }
+
+    public function resetLeague()
+    {
+        Artisan::call('db-reset');
+        Artisan::call('cache:clear');
+
+        return new SuccessJsonResource('League has been reset successfully.',);
     }
 }
