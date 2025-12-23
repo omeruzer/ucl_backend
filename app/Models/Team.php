@@ -17,4 +17,9 @@ class Team extends Model
         'country_code',
         'pot'
     ];
+
+    public function groupTeamPoints()
+    {
+        return $this->hasMany(GroupTeamPoint::class);
+    }
 }

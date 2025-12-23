@@ -22,7 +22,7 @@ class DrawGroupRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'league_id' => ['required', 'integer'],
+            'league_id' => ['required', 'integer', 'exists:leagues,id'],
         ];
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\LeagueDrawController;
+use App\Http\Controllers\LeaguePlayController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -24,4 +25,6 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 Route::group(['prefix' => 'league'], function () {
     Route::post('/draw-groups-and-fixture', [LeagueDrawController::class, 'drawGroupsAndFixture']);
 });
-
+Route::group(['prefix' => 'play'], function () {
+    Route::post('/group-week-matches', [LeaguePlayController::class, 'playNextGroupWeek']);
+});

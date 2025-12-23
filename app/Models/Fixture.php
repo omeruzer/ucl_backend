@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Fixture extends Model
 {
-    use HasFactory,SoftDeletes;
+    use HasFactory, SoftDeletes;
 
     protected $table = 'fixtures';
     protected $fillable = [
@@ -27,22 +27,25 @@ class Fixture extends Model
 
     public function league()
     {
-        return $this->belongsTo(League::class);
+        return $this->hasOne(League::class, 'id', 'league_id');
     }
 
     public function group()
     {
-        return $this->belongsTo(Group::class);
+        return $this->hasOne(Group::class, 'id', 'group_id');
     }
 
     public function homeTeam()
     {
-        return $this->belongsTo(Team::class, 'home_team_id');
+        return $this->hasOne(Team::class, 'id', 'home_team_id');
     }
 
     public function awayTeam()
     {
-        return $this->belongsTo(Team::class, 'away_team_id');
+        return $this->hasOne(Team::class, 'id', 'away_team_id');
     }
-
+    public function score()
+    {
+        return $this->hasOne(Score::class);
+    }
 }

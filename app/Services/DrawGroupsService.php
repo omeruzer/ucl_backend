@@ -6,21 +6,16 @@ use App\Models\League;
 use App\Models\Group;
 use App\Models\Team;
 use App\Models\GroupTeam;
+use App\Models\GroupTeamPoint;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class DrawGroupsService
 {
-    /**
-     * Reliable group draw with retry & heuristics.
-     * Rules:
-     * - 8 groups, each has 4 teams
-     * - Each group gets exactly 1 team from each pot (1..4)
-     * - No same country in same group
-     */
     public function draw(int $leagueId, int $maxAttempts = 500): array
     {
         return DB::transaction(function () use ($leagueId, $maxAttempts) {
+
             $league = League::query()->findOrFail($leagueId);
 
             // 1) Ensure 8 groups exist
@@ -57,77 +52,71 @@ class DrawGroupsService
                 }
             }
 
-            // 3) TRY multiple attempts until success
+            // 3) TRY attempts (ONLY IN MEMORY)
+            $finalAssignments = null; // [ ['group_id'=>, 'team_id'=>], ... ]
             for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-
-                // Clear previous draw (Eloquent)
-                GroupTeam::query()
-                    ->whereIn('group_id', $groupIds)
-                    ->delete();
 
                 // In-memory constraints for this attempt
                 $groupCountries = [];
                 $groupPots = [];
+                $groupCounts = [];
                 foreach ($groupIds as $gid) {
-                    $groupCountries[$gid] = []; // ['ENG'=>true]
-                    $groupPots[$gid] = [];      // [1=>true]
+                    $groupCountries[$gid] = [];
+                    $groupPots[$gid] = [];
+                    $groupCounts[$gid] = 0;
                 }
 
+                $assignments = [];
                 $success = true;
 
                 foreach ([1,2,3,4] as $pot) {
-                    // pot teams - random order
                     $potTeams = Team::query()
                         ->where('pot', $pot)
-                        ->select(['id','name','country_code','pot','power'])
+                        ->select(['id','country_code','pot'])
                         ->inRandomOrder()
                         ->get();
 
-                    // Heuristic: Place "harder" teams first (countries that already appear a lot)
                     $countryCount = $potTeams->groupBy('country_code')->map->count();
                     $potTeams = $potTeams->sortByDesc(function ($t) use ($countryCount) {
                         $cc = $t->country_code ?? '';
                         return $countryCount[$cc] ?? 0;
                     })->values();
 
-                    // Each pot must place exactly 1 team into each group
                     foreach ($potTeams as $team) {
                         $eligible = [];
 
                         foreach ($groups as $group) {
                             $gid = $group->id;
 
-                            // same pot already in group?
+                            if ($groupCounts[$gid] >= 4) continue;
                             if (isset($groupPots[$gid][$pot])) continue;
-
-                            // same country already in group?
                             if (!empty($team->country_code) && isset($groupCountries[$gid][$team->country_code])) continue;
 
-                            // eligible
                             $eligible[] = $group;
                         }
 
                         if (count($eligible) === 0) {
                             $success = false;
-                            break 2; // break out of pot loop -> retry whole attempt
+                            break 2;
                         }
 
-                        // Heuristic: choose the group that has the least flexibility for this pot (reduce future deadlocks)
-                        usort($eligible, function ($a, $b) use ($pot, $groupPots, $groupCountries, $groups) {
-                            return $this->groupFlexibilityScore($a->id, $pot, $groupPots, $groupCountries, $groups)
-                                <=> $this->groupFlexibilityScore($b->id, $pot, $groupPots, $groupCountries, $groups);
+                        usort($eligible, function ($a, $b) use ($pot, $groupPots, $groupCountries) {
+                            $sa = $this->groupFlexibilityScore($a->id, $pot, $groupPots, $groupCountries);
+                            $sb = $this->groupFlexibilityScore($b->id, $pot, $groupPots, $groupCountries);
+                            return $sa <=> $sb;
                         });
 
-                        // pick among best few randomly (to keep randomness)
                         $pickPool = array_slice($eligible, 0, min(3, count($eligible)));
                         $pickedGroup = $pickPool[array_rand($pickPool)];
                         $gid = $pickedGroup->id;
 
-                        GroupTeam::query()->create([
+                        // ✅ only store in memory
+                        $assignments[] = [
                             'group_id' => $gid,
                             'team_id'  => $team->id,
-                        ]);
+                        ];
 
+                        $groupCounts[$gid]++;
                         $groupPots[$gid][$pot] = true;
                         if (!empty($team->country_code)) {
                             $groupCountries[$gid][$team->country_code] = true;
@@ -135,33 +124,61 @@ class DrawGroupsService
                     }
                 }
 
+                // success -> keep and break
                 if ($success) {
-                    return $this->result($groupIds);
+                    $finalAssignments = $assignments;
+                    break;
                 }
             }
 
-            // If we reach here, constraints likely impossible with the given country distribution
-            throw new RuntimeException("Draw failed after {$maxAttempts} attempts. Country distribution may make it impossible.");
+            if (!$finalAssignments) {
+                // ❗ DB'ye hiç dokunulmadı
+                throw new RuntimeException("Draw failed after {$maxAttempts} attempts. Country distribution may make it impossible.");
+            }
+
+            // ✅ 4) NOW AND ONLY NOW: write to DB once
+            // Eski kayıtları soft-delete izi bırakmadan temizle (senin istediğin)
+            GroupTeam::query()->whereIn('group_id', $groupIds)->forceDelete();
+            GroupTeamPoint::query()->whereIn('group_id', $groupIds)->forceDelete();
+
+            // bulk insert group_teams
+            $now = now();
+            $gtRows = [];
+            $gtpRows = [];
+
+            foreach ($finalAssignments as $a) {
+                $gtRows[] = [
+                    'group_id' => $a['group_id'],
+                    'team_id'  => $a['team_id'],
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+
+                $gtpRows[] = [
+                    'group_id' => $a['group_id'],
+                    'team_id'  => $a['team_id'],
+                    'played'   => 0,
+                    'win'      => 0,
+                    'draw'     => 0,
+                    'loss'     => 0,
+                    'points'   => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+
+            DB::table('group_teams')->insert($gtRows);
+            DB::table('group_team_points')->insert($gtpRows);
+
+            return $this->result($groupIds);
         });
     }
 
-    /**
-     * Lower score => less flexibility => should be picked earlier.
-     * We estimate flexibility by counting how many distinct countries are already in group (more = less flexible),
-     * plus whether pot is already used.
-     */
-    private function groupFlexibilityScore(int $groupId, int $pot, array $groupPots, array $groupCountries, $groups): int
+    private function groupFlexibilityScore(int $groupId, int $pot, array $groupPots, array $groupCountries): int
     {
         $score = 0;
-
-        // more countries in group => more restrictions => higher score (less flexible)
         $score += count($groupCountries[$groupId] ?? []) * 10;
-
-        // pot already used shouldn't happen in eligible, but keep as safety
-        if (isset($groupPots[$groupId][$pot])) {
-            $score += 1000;
-        }
-
+        if (isset($groupPots[$groupId][$pot])) $score += 1000;
         return $score;
     }
 
