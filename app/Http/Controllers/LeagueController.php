@@ -56,7 +56,6 @@ class LeagueController extends Controller
 
         $groupIds = $groups->pluck('id')->all();
 
-        // Tüm puanları tek seferde çek (N+1 olmasın)
         $points = GroupTeamPoint::query()
             ->whereIn('group_id', $groupIds)
             ->orderByDesc('points')
@@ -71,14 +70,12 @@ class LeagueController extends Controller
                 'points',
             ]);
 
-        // Takım bilgileri
         $teamIds = $points->pluck('team_id')->unique()->values()->all();
         $teams = Team::query()
             ->whereIn('id', $teamIds)
             ->get(['id', 'name'])
             ->keyBy('id');
 
-        // group_id -> standings[]
         $standingsByGroup = $points
             ->groupBy('group_id')
             ->map(function ($rows) use ($teams) {

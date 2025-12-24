@@ -28,7 +28,6 @@ class PlayOffController extends Controller
         $league = $this->getLeagueOrError((int)$request->league_id);
         if ($league instanceof ErrorJsonResource) return $league;
 
-        // HATA varsa: service fail() -> HttpResponseException fırlatır ve ErrorJsonResource döner.
         $result = $this->service->createRoundOf16($league->id);
 
         return new SuccessJsonResource($result);
@@ -39,7 +38,6 @@ class PlayOffController extends Controller
         $league = $this->getLeagueOrError((int)$request->league_id);
         if ($league instanceof ErrorJsonResource) return $league;
 
-        // playNextLeg private -> public wrapper kullan
         $result = $this->service->playR16NextLeg($league->id);
 
         return new SuccessJsonResource($result);
@@ -146,5 +144,5 @@ class PlayOffController extends Controller
         return new SuccessJsonResource($result);
     }
 
-    
+
 }

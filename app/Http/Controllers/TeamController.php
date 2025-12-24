@@ -20,7 +20,7 @@ class TeamController extends Controller
     public function pot(Request $request)
     {
         $teams = Team::query()
-            ->select(['id', 'name', 'pot', 'power']) // power varsa kalsın, yoksa kaldır
+            ->select(['id', 'name', 'pot', 'power'])
             ->orderBy('pot')
             ->orderByDesc('power')
             ->orderBy('name')
