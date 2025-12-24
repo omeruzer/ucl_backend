@@ -12,22 +12,11 @@ use RuntimeException;
 
 class FixtureService
 {
-    /**
-     * Group Stage Fixture Rules:
-     * - 8 group, each has 4 teams
-     * - double round-robin (each pair plays twice: 1 home + 1 away)
-     * - each team plays 6 matches total (3 home, 3 away)
-     * - 6 weeks, each week 2 matches per group
-     * - matchdays: Tuesday & Wednesday
-     *
-     * Generates fixtures for ALL groups in a league.
-     */
     public function generateGroupStage(int $leagueId): array
     {
         return DB::transaction(function () use ($leagueId) {
             $league = League::query()->findOrFail($leagueId);
 
-            // 1) Load 8 groups
             $groups = Group::query()
                 ->where('league_id', $league->id)
                 ->orderBy('id')
@@ -37,7 +26,6 @@ class FixtureService
                 throw new RuntimeException("League must have exactly 8 groups.");
             }
 
-            // 2) Ensure each group has exactly 4 teams
             $groupIds = $groups->pluck('id')->all();
 
             $groupTeams = GroupTeam::query()
@@ -53,16 +41,13 @@ class FixtureService
                 }
             }
 
-            // 3) Clear existing group fixtures (Eloquent)
             Fixture::query()
                 ->where('league_id', $league->id)
                 ->where('stage', 'group')
                 ->delete();
 
-            // 4) Start date: next Tuesday 20:45 (Istanbul)
             $startTuesday = $this->nextTuesday(Carbon::now('Europe/Istanbul'))->setTime(20, 45);
 
-            // 5) Build insert rows
             $rows = [];
 
             foreach ($groups as $group) {
@@ -71,19 +56,14 @@ class FixtureService
                     ->values()
                     ->all();
 
-                // IMPORTANT: This algorithm is NOT random. It guarantees:
-                // each team plays others 1 home + 1 away
-                // total 6 matches (3 home, 3 away)
                 $rounds = $this->generate4TeamDoubleRoundRobin($teamIds);
 
-                // 6 weeks
                 for ($week = 1; $week <= 6; $week++) {
-                    $pairings = $rounds[$week]; // always 2 matches
+                    $pairings = $rounds[$week];
 
                     $tuesday = (clone $startTuesday)->addWeeks($week - 1);
                     $wednesday = (clone $tuesday)->addDay();
 
-                    // Match 1 on Tuesday
                     $rows[] = [
                         'league_id'    => $league->id,
                         'group_id'     => $group->id,
@@ -96,7 +76,6 @@ class FixtureService
                         'updated_at'   => now(),
                     ];
 
-                    // Match 2 on Wednesday
                     $rows[] = [
                         'league_id'    => $league->id,
                         'group_id'     => $group->id,
@@ -111,41 +90,19 @@ class FixtureService
                 }
             }
 
-            // 6) Insert all fixtures at once
             Fixture::query()->insert($rows);
-
-            // optional league status update
-            // $league->status = 'group_fixture_generated';
-            // $league->save();
 
             return [
                 'league_id' => $league->id,
                 'groups' => 8,
                 'weeks' => 6,
-                'fixtures_per_group' => 12, // 6 weeks * 2 matches
-                'total_fixtures' => count($rows), // 96
+                'fixtures_per_group' => 12,
+                'total_fixtures' => count($rows),
                 'start_matchday' => $startTuesday->toDateString(),
             ];
         });
     }
 
-    /**
-     * Deterministic 4-team double round-robin schedule.
-     *
-     * For teams [t0, t1, t2, t3]:
-     * Round 1: t0 vs t3, t1 vs t2
-     * Round 2: t0 vs t2, t3 vs t1
-     * Round 3: t0 vs t1, t2 vs t3
-     * Round 4: reverse of Round 1
-     * Round 5: reverse of Round 2
-     * Round 6: reverse of Round 3
-     *
-     * Guarantees:
-     * - each pair plays twice (home/away swapped)
-     * - each team plays 6 matches (3 home, 3 away)
-     *
-     * @return array<int, array<int, array{home:int, away:int}>>
-     */
     private function generate4TeamDoubleRoundRobin(array $t): array
     {
         if (count($t) !== 4) {
@@ -165,7 +122,6 @@ class FixtureService
             ['home' => $t[2], 'away' => $t[3]],
         ];
 
-        // Reverse legs => same pair, swapped home/away
         $r4 = $this->reverseRound($r1);
         $r5 = $this->reverseRound($r2);
         $r6 = $this->reverseRound($r3);
@@ -180,9 +136,6 @@ class FixtureService
         ];
     }
 
-    /**
-     * Swap home/away for all matches in a round.
-     */
     private function reverseRound(array $round): array
     {
         return array_map(function (array $m) {
@@ -190,9 +143,6 @@ class FixtureService
         }, $round);
     }
 
-    /**
-     * Returns next Tuesday (if today is Tuesday, returns next week's Tuesday).
-     */
     private function nextTuesday(Carbon $now): Carbon
     {
         return (clone $now)->next(Carbon::TUESDAY);

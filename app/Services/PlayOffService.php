@@ -21,20 +21,12 @@ class PlayOffService
     private const STAGE_SF    = 'semi_final';
     private const STAGE_FINAL = 'final';
 
-    /**
-     * RuntimeException yerine bunu çağır.
-     * -> ErrorJsonResource formatında döner, trace basmaz.
-     */
     private function fail(string $message, int $statusCode = 400): void
     {
         throw new HttpResponseException(
             (new ErrorJsonResource($message, $statusCode))->toResponse(request())
         );
     }
-
-    // -----------------------------
-    // PUBLIC: CREATE METHODS
-    // -----------------------------
 
     public function createRoundOf16(int $leagueId, int $maxAttempts = 400): array
     {
@@ -98,8 +90,8 @@ class PlayOffService
                 ];
             }
 
-            $winners = $this->getStageWinners($leagueId, self::STAGE_R16); // 8
-            $pairs = $this->pairRandom($winners); // 4
+            $winners = $this->getStageWinners($leagueId, self::STAGE_R16);
+            $pairs = $this->pairRandom($winners);
 
             $this->insertTwoLegFixtures(
                 leagueId: $leagueId,
@@ -132,8 +124,8 @@ class PlayOffService
                 ];
             }
 
-            $winners = $this->getStageWinners($leagueId, self::STAGE_QF); // 4
-            $pairs = $this->pairRandom($winners); // 2
+            $winners = $this->getStageWinners($leagueId, self::STAGE_QF);
+            $pairs = $this->pairRandom($winners);
 
             $this->insertTwoLegFixtures(
                 leagueId: $leagueId,
@@ -166,7 +158,7 @@ class PlayOffService
                 ];
             }
 
-            $winners = $this->getStageWinners($leagueId, self::STAGE_SF); // 2
+            $winners = $this->getStageWinners($leagueId, self::STAGE_SF);
             if (count($winners) !== 2) {
                 $this->fail('Final requires exactly 2 teams.', 422);
             }
@@ -194,10 +186,6 @@ class PlayOffService
             ];
         });
     }
-
-    // -----------------------------
-    // PUBLIC: PLAY METHODS (MANUAL)
-    // -----------------------------
 
     public function playR16NextLeg(int $leagueId): array
     {
@@ -246,7 +234,6 @@ class PlayOffService
 
             [$hs, $as] = $this->simulateScore(max(1, (int)$home->power), max(1, (int)$away->power));
 
-            // Final berabere bitemez (skor max 6 kalsın)
             if ($hs === $as) {
                 $homeWins = random_int(0, 1) === 0;
 
@@ -259,7 +246,6 @@ class PlayOffService
                         $as = 6;
                     }
                 } else {
-                    // 0-0,1-1,... gibi geldiyse kazananı +1 öne geçir
                     if ($homeWins) $hs++;
                     else $as++;
                 }
@@ -286,10 +272,6 @@ class PlayOffService
             ];
         });
     }
-
-    // -----------------------------
-    // CORE: playNextLeg (generic)
-    // -----------------------------
 
     private function playNextLeg(int $leagueId, string $stage): array
     {
@@ -370,10 +352,6 @@ class PlayOffService
             ];
         });
     }
-
-    // -----------------------------
-    // HELPERS
-    // -----------------------------
 
     private function isGroupFinished(int $leagueId): bool
     {
@@ -591,10 +569,6 @@ class PlayOffService
         };
     }
 
-    // -----------------------------
-    // SCORE SIMULATION
-    // -----------------------------
-
     private function simulateScore(int $homePower, int $awayPower): array
     {
         $homeAdvantage = 5;
@@ -709,7 +683,6 @@ class PlayOffService
         $awayScore = (int) $final->score->away_team_score;
 
         if ($homeScore === $awayScore) {
-            // normalde finalde beraberlik yok ama safety
             $this->fail('Final match ended in draw. Champion cannot be determined.', 422);
         }
 

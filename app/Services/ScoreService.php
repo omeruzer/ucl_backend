@@ -76,14 +76,12 @@ class ScoreService
 
                 [$homeScore, $awayScore] = $this->simulateScore($homePower, $awayPower);
 
-                // ✅ score kaydet
                 $score = new Score();
                 $score->fixture_id = $fixture->id;
                 $score->home_team_score = $homeScore;
                 $score->away_team_score = $awayScore;
                 $score->save();
 
-                // ✅ puanları güncelle
                 $this->applyPoints(
                     groupId: (int)$fixture->group_id,
                     homeTeamId: (int)$fixture->home_team_id,
@@ -123,19 +121,16 @@ class ScoreService
 
     private function applyPoints(int $groupId, int $homeTeamId, int $awayTeamId, int $homeScore, int $awayScore): void
     {
-        // home row
         $home = GroupTeamPoint::query()->firstOrCreate(
             ['group_id' => $groupId, 'team_id' => $homeTeamId],
             ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'avarage' => 0, 'points' => 0]
         );
 
-        // away row
         $away = GroupTeamPoint::query()->firstOrCreate(
             ['group_id' => $groupId, 'team_id' => $awayTeamId],
             ['played' => 0, 'win' => 0, 'draw' => 0, 'loss' => 0, 'avarage' => 0, 'points' => 0]
         );
 
-        // played
         $home->played += 1;
         $away->played += 1;
 

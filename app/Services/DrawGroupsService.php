@@ -18,7 +18,6 @@ class DrawGroupsService
 
             $league = League::query()->findOrFail($leagueId);
 
-            // 1) Ensure 8 groups exist
             $groups = Group::query()
                 ->where('league_id', $league->id)
                 ->orderBy('id')
@@ -44,7 +43,6 @@ class DrawGroupsService
 
             $groupIds = $groups->pluck('id')->all();
 
-            // 2) Validate pots
             foreach ([1, 2, 3, 4] as $pot) {
                 $cnt = Team::query()->where('pot', $pot)->count();
                 if ($cnt !== 8) {
@@ -52,11 +50,9 @@ class DrawGroupsService
                 }
             }
 
-            // 3) TRY attempts (ONLY IN MEMORY)
-            $finalAssignments = null; // [ ['group_id'=>, 'team_id'=>], ... ]
+            $finalAssignments = null;
             for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
 
-                // In-memory constraints for this attempt
                 $groupCountries = [];
                 $groupPots = [];
                 $groupCounts = [];
@@ -110,7 +106,6 @@ class DrawGroupsService
                         $pickedGroup = $pickPool[array_rand($pickPool)];
                         $gid = $pickedGroup->id;
 
-                        // ✅ only store in memory
                         $assignments[] = [
                             'group_id' => $gid,
                             'team_id'  => $team->id,
@@ -124,7 +119,6 @@ class DrawGroupsService
                     }
                 }
 
-                // success -> keep and break
                 if ($success) {
                     $finalAssignments = $assignments;
                     break;
@@ -132,16 +126,12 @@ class DrawGroupsService
             }
 
             if (!$finalAssignments) {
-                // ❗ DB'ye hiç dokunulmadı
                 throw new RuntimeException("Draw failed after {$maxAttempts} attempts. Country distribution may make it impossible.");
             }
 
-            // ✅ 4) NOW AND ONLY NOW: write to DB once
-            // Eski kayıtları soft-delete izi bırakmadan temizle (senin istediğin)
             GroupTeam::query()->whereIn('group_id', $groupIds)->forceDelete();
             GroupTeamPoint::query()->whereIn('group_id', $groupIds)->forceDelete();
 
-            // bulk insert group_teams
             $now = now();
             $gtRows = [];
             $gtpRows = [];
